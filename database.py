@@ -5,7 +5,7 @@ from config import settings
 # Create async engine
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=True,  # Set to False in production
+    echo=settings.SQL_ECHO,  # logs every query with its values, customers' names included
     future=True,
     pool_pre_ping=True,
     pool_size=10,

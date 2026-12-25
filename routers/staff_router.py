@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import List
-from datetime import date as date_type
 
 from database import get_db
 from models import User, Service, WorkLog
@@ -13,6 +12,7 @@ from schemas import (
     MessageResponse
 )
 from auth import require_staff_or_admin, get_current_user
+from utils.clock import local_today
 
 router = APIRouter(dependencies=[Depends(require_staff_or_admin)])
 
@@ -36,7 +36,7 @@ async def create_work_log(
 ):
     """Create a work log entry. Date must be today."""
     # Validate date is today
-    today = date_type.today()
+    today = local_today()
     if log.date != today:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -95,7 +95,7 @@ async def get_my_logs(
     db: AsyncSession = Depends(get_db)
 ):
     """Get work logs for the current user for today."""
-    today = date_type.today()
+    today = local_today()
     
     result = await db.execute(
         select(WorkLog)

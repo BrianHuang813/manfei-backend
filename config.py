@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     
     # Database
     DATABASE_URL: str
+    SQL_ECHO: bool = False
     
     # LINE Login OAuth
     LINE_CHANNEL_ID: str

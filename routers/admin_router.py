@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete, func
 from sqlalchemy.orm import selectinload
-from typing import List
+from datetime import date
+from typing import List, Optional
 
 from database import get_db
 from models import User, UserRole, MemberTier, News, Service, Product, Testimonial, Portfolio, WorkLog, Transaction
@@ -27,6 +28,7 @@ from schemas import (
     CustomerDetailResponse,
 )
 from auth import require_admin, get_current_user
+from utils.clock import local_today
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -519,11 +521,13 @@ async def list_all_work_logs(
     skip: int = 0,
     limit: int = 100,
     user_id: uuid.UUID = None,
-    start_date: str = None,
-    end_date: str = None
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None
 ):
     """List all staff work logs with optional filters."""
-    query = select(WorkLog).where(WorkLog.deleted_at.is_(None)).order_by(WorkLog.date.desc(), WorkLog.created_at.desc())
+    query = select(WorkLog).where(WorkLog.deleted_at.is_(None)).order_by(
+        WorkLog.date.desc(), WorkLog.created_at.desc(), WorkLog.id.desc()
+    )
     
     if user_id:
         query = query.where(WorkLog.user_id == user_id)
@@ -794,8 +798,7 @@ async def create_customer_transaction(
         raise HTTPException(status_code=404, detail="顧客不存在")
 
     # Determine transaction_date: use provided value or default to today
-    from datetime import date
-    transaction_date = payload.transaction_date or date.today()
+    transaction_date = payload.transaction_date or local_today()
 
     # Get next sort_order for this user (max existing + 1)
     max_sort_result = await db.execute(
@@ -1000,11 +1003,14 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
 
     # Count totals and active counts for each resource
     async def count_resource(model, active_field="is_active"):
-        total_result = await db.execute(select(func.count()).select_from(model))
+        total_result = await db.execute(select(func.count()).select_from(model).where(model.deleted_at.is_(None)))
         total = total_result.scalar()
         if hasattr(model, active_field):
             active_result = await db.execute(
-                select(func.count()).select_from(model).where(getattr(model, active_field) == True)
+                select(func.count()).select_from(model).where(
+                    getattr(model, active_field) == True,
+                    model.deleted_at.is_(None),
+                )
             )
             active = active_result.scalar()
         else:
@@ -1018,13 +1024,13 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
     portfolio_stats = await count_resource(Portfolio)
 
     # User stats
-    user_total_result = await db.execute(select(func.count()).select_from(User))
+    user_total_result = await db.execute(select(func.count()).select_from(User).where(User.deleted_at.is_(None)))
     user_total = user_total_result.scalar()
     
     role_counts = {}
     for role in UserRole:
         role_result = await db.execute(
-            select(func.count()).select_from(User).where(User.role == role)
+            select(func.count()).select_from(User).where(User.role == role, User.deleted_at.is_(None))
         )
         role_counts[role.value] = role_result.scalar()
 
@@ -1033,7 +1039,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
     
     # News
     news_result = await db.execute(
-        select(News).order_by(News.updated_at.desc()).limit(3)
+        select(News).where(News.deleted_at.is_(None)).order_by(News.updated_at.desc()).limit(3)
     )
     for item in news_result.scalars().all():
         recent_items.append({
@@ -1045,7 +1051,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
 
     # Services
     svc_result = await db.execute(
-        select(Service).order_by(Service.updated_at.desc()).limit(3)
+        select(Service).where(Service.deleted_at.is_(None)).order_by(Service.updated_at.desc()).limit(3)
     )
     for item in svc_result.scalars().all():
         recent_items.append({
@@ -1057,7 +1063,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
 
     # Products
     prod_result = await db.execute(
-        select(Product).order_by(Product.updated_at.desc()).limit(3)
+        select(Product).where(Product.deleted_at.is_(None)).order_by(Product.updated_at.desc()).limit(3)
     )
     for item in prod_result.scalars().all():
         recent_items.append({
@@ -1069,7 +1075,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
 
     # Testimonials
     test_result = await db.execute(
-        select(Testimonial).order_by(Testimonial.updated_at.desc()).limit(2)
+        select(Testimonial).where(Testimonial.deleted_at.is_(None)).order_by(Testimonial.updated_at.desc()).limit(2)
     )
     for item in test_result.scalars().all():
         recent_items.append({
@@ -1081,7 +1087,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)):
 
     # Portfolio
     port_result = await db.execute(
-        select(Portfolio).order_by(Portfolio.updated_at.desc()).limit(2)
+        select(Portfolio).where(Portfolio.deleted_at.is_(None)).order_by(Portfolio.updated_at.desc()).limit(2)
     )
     for item in port_result.scalars().all():
         recent_items.append({
