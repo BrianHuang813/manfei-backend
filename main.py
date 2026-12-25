@@ -4,7 +4,6 @@ from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 
 from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 from config import settings
@@ -12,7 +11,17 @@ from database import engine, Base
 from utils.cloudinary import init_cloudinary
 
 # --------------- Rate Limiter ---------------
-limiter = Limiter(key_func=get_remote_address, default_limits=["50/minute"])
+def client_ip(request: Request) -> str:
+    """
+    The visitor's address. Every request arrives through a proxy, so the socket
+    address is the proxy's: limiting on that would share one quota between all
+    visitors. A caller can forge this header, which only lets them dodge a limit.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return forwarded or (request.client.host if request.client else "unknown")
+
+
+limiter = Limiter(key_func=client_ip, default_limits=["50/minute"])
 
 # Import ALL models so that Base.metadata knows about every table.
 import models  # noqa: F401

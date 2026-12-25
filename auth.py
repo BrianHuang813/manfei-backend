@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 from jose import JWTError, jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -13,7 +13,12 @@ from database import get_db
 from models import User, UserRole
 from schemas import TokenData
 
-security = HTTPBearer()
+# Older frontends send the token in a header; the current one uses the cookie.
+security = HTTPBearer(auto_error=False)
+
+ACCESS_COOKIE = "mf_access"
+REFRESH_COOKIE = "mf_refresh"
+
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -62,6 +67,8 @@ def decode_token(token: str) -> TokenData:
     """Decode and verify JWT token."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        if payload.get("type") != "access":  # e.g. a week-long refresh token
+            raise JWTError("Not an access token")
         user_id_str: str = payload.get("sub")
         role: str = payload.get("role")
         
@@ -91,12 +98,34 @@ def decode_token(token: str) -> TokenData:
         )
 
 
+def require_web_client(request: Request) -> None:
+    """
+    Refuse cookie-backed writes sent by another site. A page elsewhere can make
+    the browser attach our cookies, but cannot add this header without a CORS
+    preflight, and CORS here does not allow it.
+    """
+    if "x-requested-with" not in request.headers:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing X-Requested-With header")
+
+
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     db: AsyncSession = Depends(get_db)
 ) -> User:
     """Get current authenticated user from token."""
-    token = credentials.credentials
+    if credentials:
+        token = credentials.credentials
+    else:
+        token = request.cookies.get(ACCESS_COOKIE)
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            require_web_client(request)
     token_data = decode_token(token)
     
     result = await db.execute(select(User).where(User.id == token_data.user_id))
